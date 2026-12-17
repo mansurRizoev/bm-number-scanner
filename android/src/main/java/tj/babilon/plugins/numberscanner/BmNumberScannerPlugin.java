@@ -29,6 +29,12 @@ public class BmNumberScannerPlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("value", result.getData().getStringExtra(ScannerActivity.EXTRA_VALUE));
             call.resolve(ret);
+        } else if (result.getData() != null && result.getData().hasExtra(ScannerActivity.EXTRA_ERROR_CODE)) {
+            Intent data = result.getData();
+            call.reject(
+                data.getStringExtra(ScannerActivity.EXTRA_ERROR_MESSAGE),
+                data.getStringExtra(ScannerActivity.EXTRA_ERROR_CODE)
+            );
         } else {
             call.reject("cancelled");
         }

@@ -17,6 +17,7 @@ final class ScannerViewController: UIViewController, AVCaptureVideoDataOutputSam
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var finished = false
     private var busy = false
+    private var cameraReady = false
 
     init(pattern: String, hint: String, galleryTitle: String) {
         self.regex = (try? NSRegularExpression(pattern: pattern))
@@ -28,15 +29,43 @@ final class ScannerViewController: UIViewController, AVCaptureVideoDataOutputSam
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
         buildUI()
+        // Release the camera while the app is in background, take it back on return.
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(appDidEnterBackground),
+                           name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(appWillEnterForeground),
+                           name: UIApplication.willEnterForegroundNotification, object: nil)
         AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
             DispatchQueue.main.async {
                 if granted { self?.startCamera() } else { self?.cancel() }
             }
         }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        startSession()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopSession()
+    }
+
+    @objc private func appDidEnterBackground() {
+        stopSession()
+    }
+
+    @objc private func appWillEnterForeground() {
+        if viewIfLoaded?.window != nil { startSession() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -119,7 +148,22 @@ final class ScannerViewController: UIViewController, AVCaptureVideoDataOutputSam
         view.layer.insertSublayer(layer, at: 0)
         previewLayer = layer
 
-        queue.async { self.session.startRunning() }
+        cameraReady = true
+        startSession()
+    }
+
+    // startRunning / stopRunning block, so they run on the capture queue, never on main.
+    private func startSession() {
+        guard cameraReady, !finished else { return }
+        queue.async { [session] in
+            if !session.isRunning { session.startRunning() }
+        }
+    }
+
+    private func stopSession() {
+        queue.async { [session] in
+            if session.isRunning { session.stopRunning() }
+        }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer,
@@ -190,7 +234,7 @@ final class ScannerViewController: UIViewController, AVCaptureVideoDataOutputSam
         DispatchQueue.main.async {
             guard !self.finished else { return }
             self.finished = true
-            self.session.stopRunning()
+            self.stopSession()
             self.dismiss(animated: true) { self.onResult?(value) }
         }
     }
@@ -198,7 +242,7 @@ final class ScannerViewController: UIViewController, AVCaptureVideoDataOutputSam
     @objc private func cancel() {
         guard !finished else { return }
         finished = true
-        session.stopRunning()
+        stopSession()
         dismiss(animated: true) { self.onCancel?() }
     }
 }
